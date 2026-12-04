@@ -1291,6 +1291,15 @@ func (m *Manager) resolveRecipient(ctx context.Context, cli *whatsmeow.Client, n
 	if jid, ok := m.cachedJID(cacheKey); ok {
 		return jid, nil
 	}
+	return m.resolvePhone(ctx, cli, digits, cacheKey)
+}
+
+type recipientDirectory interface {
+	IsOnWhatsApp(context.Context, []string) ([]types.IsOnWhatsAppResponse, error)
+	GetUserInfo(context.Context, []types.JID) (map[types.JID]types.UserInfo, error)
+}
+
+func (m *Manager) resolvePhone(ctx context.Context, cli recipientDirectory, digits, cacheKey string) (types.JID, error) {
 	candidates := phoneCandidates(digits)
 
 	resp, err := cli.IsOnWhatsApp(ctx, withPlus(candidates))
@@ -1304,6 +1313,17 @@ func (m *Manager) resolveRecipient(ctx context.Context, cli *whatsmeow.Client, n
 			m.storeJID(cacheKey, r.JID)
 			return r.JID, nil
 		}
+	}
+	// User info can confirm the account even when contact discovery has no match.
+	// Only accept a live LID for the exact number the caller supplied.
+	pn := types.NewJID(digits, types.DefaultUserServer)
+	infos, err := cli.GetUserInfo(ctx, []types.JID{pn})
+	if err != nil {
+		return types.JID{}, &apiError{Status: http.StatusServiceUnavailable, Msg: "consulta do destinatário temporariamente indisponível"}
+	}
+	if lid := infos[pn].LID; lid.Server == types.HiddenUserServer && lid.User != "" {
+		m.storeJID(cacheKey, lid)
+		return lid, nil
 	}
 	return types.JID{}, &apiError{Status: 422, Msg: "número não está no WhatsApp: " + digits}
 }
